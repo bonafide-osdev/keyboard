@@ -12,6 +12,9 @@ int main(void){
 		printf("KeyBoard: FAILED TO INIT DevMgr\n");
 		return 1;
 	}
+	if(devmgr_dev_add_nonPnP(1) == 0){
+		printf("KeyBoard: FAILURE telling devmgr about it\n");
+	}
 	while(1){ // (loader and devmgr have caps for it, so it can't end)
 		devmgr_packet p;
 		cap_id from = devmgr_get_cap();
