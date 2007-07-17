@@ -6,7 +6,27 @@
 #ifndef keyboard_h
 #define keyboard_h
 
-// Wait for a key to be pressed, and return its char. 0: it can't wait for one
-unsigned char input_get_key(void);
+#include "sys/types.h"
+
+struct keyb_status { // what status the keyboard is in
+	bool lshift;
+	bool rshift;
+	bool lctrl;
+	bool rctrl;
+	bool lalt;
+	bool ralt;
+	bool lsuper; // (the logo keys)
+	bool rsuper;
+	bool capslocked;
+};
+
+struct input_char {
+	u8 val; // its char
+	u8 scancode;
+	struct keyb_status status; // when it was pressed
+};
+
+// Wait for a key that has a char to be pressed. false: it can't wait for one
+bool input_get_key(struct input_char *ic);
 
 #endif

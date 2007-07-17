@@ -17,9 +17,9 @@ int main(void){
 	if(devmgr_dev_add_nonPnP(1) == 0){
 		printf("KeyBoard: FAILURE telling devmgr about it\n");
 	}
-	unsigned char key;
-	while((key = input_get_key()) != 0){
-		printf("got keypress '%c'\n", key);
+	struct input_char ic;
+	while(input_get_key(&ic)){
+		printf("got keypress '%c'\n", ic.val);
 	}
 	printf("KeyBoard: can't wait for keys\n"); // (NPM's wait_irq doesn't work yet)
 	while(1){ // (loader and devmgr have caps for it, so it can't end)

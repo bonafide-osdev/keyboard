@@ -51,26 +51,74 @@ static const unsigned char u_map[] = { // Shifted or Caps Lock:On
 };
 _Static_assert(sizeof(l_map) == sizeof(u_map), "the maps are of the same keys");
 
-static struct { // what status the keyboard is in
-	bool shifted;
-	bool ctrled;
-	bool alted;
-	bool capslocked;
-} status;
+static struct keyb_status status;
 
-// Converts a scan code to a key's char. 0 if it doesn't have one, or it was let go
-static unsigned char input_convert(u8 key){
-	bool pressed = key < 0x80; // (the highest bit says that it was released)
-	switch(key & 0x7F){
-		case LEFT_SHIFT:
-		case RIGHT_SHIFT:
-			status.shifted = pressed;
-			return 0;
+// Keys that most keyboards didn't have at first send this and then their code
+#define EXTENDED 0xE0
+#define EXTENDED_PAUSE 0xE1 // (pause: there are two codes after this one)
+// These are only after EXTENDED (and so are the right ctrl and alt)
+#define SUPER_LEFT 0x5B
+#define SUPER_RIGHT 0x5C
+#define DEL 0x53
+#define KEYPAD_ENTER 0x1C
+#define KEYPAD_SLASH 0x35
+
+static int extended = 0; // how many more codes are after one of those
+
+static u8 convert_extended(u8 key, bool pressed){
+	switch(key){
 		case CTRL:
-			status.ctrled = pressed;
+			status.rctrl = pressed;
 			return 0;
 		case ALT:
-			status.alted = pressed;
+			status.ralt = pressed;
+			return 0;
+		case SUPER_LEFT:
+			status.lsuper = pressed;
+			return 0;
+		case SUPER_RIGHT:
+			status.rsuper = pressed;
+			return 0;
+		case DEL:
+			return pressed ? 127 : 0;
+		case KEYPAD_ENTER:
+			return pressed ? '\n' : 0;
+		case KEYPAD_SLASH:
+			return pressed ? '/' : 0;
+	}
+	return 0; // (arrows and so on don't have a char)
+}
+
+// Converts a scan code to a key's char. 0 if it doesn't have one, or it was let go
+static u8 input_convert(u8 scancode){
+	bool pressed = scancode < 0x80; // (the highest bit says that it was released)
+	u8 key = scancode & 0x7F;
+	if(scancode == EXTENDED || scancode == EXTENDED_PAUSE){
+		extended = (scancode == EXTENDED) ? 1 : 2;
+		return 0;
+	}
+	if(extended > 0){
+		static bool pause = false;
+		pause = pause || extended == 2;
+		extended--;
+		if(pause){
+			pause = (extended > 0);
+			return 0;
+		}
+		return convert_extended(key, pressed);
+	}
+	switch(key){
+		case LEFT_SHIFT:
+			status.lshift = pressed;
+			return 0;
+		case RIGHT_SHIFT:
+			status.rshift = pressed;
+			return 0;
+		case CTRL:
+			status.lctrl = pressed;
+			return 0;
+		case ALT:
+			status.lalt = pressed;
 			return 0;
 		case CAPS_LOCK:
 			if(pressed){
@@ -81,23 +129,25 @@ static unsigned char input_convert(u8 key){
 	if(!pressed || key >= sizeof(l_map)){
 		return 0;
 	}
-	return (status.capslocked != status.shifted) ? u_map[key] : l_map[key];
+	return (status.capslocked != (status.lshift || status.rshift)) ? u_map[key] : l_map[key];
 }
 
 #define KEYB_DATA 0x60
 #define KEYB_STATUS 0x64
 #define KEYB_FULL 1 // (there's something to read)
 
-unsigned char input_get_key(void){
+bool input_get_key(struct input_char *ic){
 	while(1){
 		while(!(inportb(KEYB_STATUS) & KEYB_FULL)){
 			if(!wait_irq(1)){ // wait for a keypress
-				return 0;
+				return false;
 			}
 		}
-		unsigned char key = input_convert(inportb(KEYB_DATA));
-		if(key != 0){ // key was a real one
-			return key;
+		ic->scancode = inportb(KEYB_DATA);
+		ic->val = input_convert(ic->scancode);
+		if(ic->val != 0){ // key was a real one
+			ic->status = status;
+			return true;
 		}
 	}
 }
