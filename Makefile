@@ -1,5 +1,5 @@
 MODULE_NAME = keyboard
-C_CODE = main.c transport.c
+C_CODE = main.c transport.c input.c
 ASM_CODE =
 CLEAN =
 ALL_TARGETS =
