@@ -18,15 +18,16 @@ struct keyb_status { // what status the keyboard is in
 	bool lsuper; // (the logo keys)
 	bool rsuper;
 	bool capslocked;
+	bool numlocked;
 };
 
 struct input_char {
-	u8 val; // its char
+	u8 val; // its char, or a CONSOLE_KEY_*
 	u8 scancode;
 	struct keyb_status status; // when it was pressed
 };
 
-// Wait for a key that has a char to be pressed. false: it can't wait for one
+// Wait for a key that has a value to be pressed. false: it can't wait for one
 bool input_get_key(struct input_char *ic);
 
 #endif

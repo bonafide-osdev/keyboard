@@ -28,6 +28,7 @@ static u32 keymasks(const struct keyb_status *s){
 		| ((s->lctrl || s->rctrl) ? CONSOLE_KP_CTRL : 0)
 		| ((s->lalt || s->ralt) ? CONSOLE_KP_ALT : 0)
 		| ((s->lsuper || s->rsuper) ? CONSOLE_KP_SUPER : 0)
+		| (s->numlocked ? CONSOLE_KP_NUM_LOCK : 0)
 		| (s->capslocked ? CONSOLE_KP_CAPS_LOCK : 0);
 }
 
