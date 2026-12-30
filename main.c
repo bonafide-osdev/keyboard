@@ -1,9 +1,10 @@
 //              ---- main.c ----
 // this source code (making up part of the keyboard driver)
-// is copyright 2006-2007 Scott Parlane
+// is copyright 2006-2007, 2026 Scott Parlane
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "sys/os.h"
+#include "pthread.h"
 #include "stdio.h"
 #include "devmgr/devmgr.h"
 #include "console/console.h"
@@ -19,58 +20,95 @@ union packet {
 };
 
 static cap_id engine_cap = { 0 }; // the console's
-static volatile u32 engine_id = 0; // its id for us (0: it doesn't want our keys yet)
+// Its ids for the keyboard and the mouse (0: it doesn't want what they do yet)
+static volatile u32 keyboard_id = 0, mouse_id = 0;
+static bool has_mouse = false;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; // for engine_cap and has_mouse
 
 #define THREAD_STACK 0x4000
 
-static u32 keymasks(const struct keyb_status *s){
-	return ((s->lshift || s->rshift) ? CONSOLE_KP_SHIFT : 0)
-		| ((s->lctrl || s->rctrl) ? CONSOLE_KP_CTRL : 0)
-		| ((s->lalt || s->ralt) ? CONSOLE_KP_ALT : 0)
-		| ((s->lsuper || s->rsuper) ? CONSOLE_KP_SUPER : 0)
-		| (s->numlocked ? CONSOLE_KP_NUM_LOCK : 0)
-		| (s->capslocked ? CONSOLE_KP_CAPS_LOCK : 0);
+static void send(void *packet, size_t size){
+	if(!ipc_reply(engine_cap, packet, size, NULL, 0)){
+		printf("KeyBoard: couldn't talk to the console\n");
+	}
 }
 
-// Keys have a thread, as the main one waits for messages
-static void send_keys(void *unused){
-	(void)unused;
-	struct input_char ic;
-	while(input_get_key(&ic)){
-		if(engine_id == 0){
-			continue; // (there's nobody to tell)
-		}
-		console_keypress ck = {
-			.header = { CONSOLE_KEYPRESS, sizeof(ck) - sizeof(console_packet) },
-			.id = engine_id,
-			.keymasks = keymasks(&ic.status),
-			.scancode = ic.scancode,
-			.value = ic.val,
-		};
-		if(!ipc_reply(engine_cap, &ck, sizeof(ck), NULL, 0)){
-			printf("KeyBoard: couldn't talk to the console\n");
-		}
+void send_key(const struct key_event *event){
+	console_keypress ck = {
+		.header = { CONSOLE_KEYPRESS, sizeof(ck) - sizeof(console_packet) },
+		.id = keyboard_id,
+		.keymasks = event->keymasks,
+		.scancode = event->scancode,
+		.value = event->value,
+		.key = event->key,
+		.state = event->state,
+	};
+	if(ck.id != 0){ // (or there's nobody to tell)
+		send(&ck, sizeof(ck));
 	}
-	printf("KeyBoard: can't wait for keys\n"); // (NPM's wait_irq doesn't work yet)
+}
+
+void send_mouse(const struct mouse_event *event){
+	console_pointer cp = {
+		.header = { CONSOLE_POINTER, sizeof(cp) - sizeof(console_packet) },
+		.id = mouse_id,
+		.buttons = event->buttons,
+		.x = event->x,
+		.y = event->y,
+		.wheel = event->wheel,
+	};
+	if(cp.id != 0){
+		send(&cp, sizeof(cp));
+	}
+}
+
+// Tell the console what we have: type says which
+static void tell_console(u32 type){
+	console_ident ci = {
+		.header = { type, sizeof(ci) - sizeof(console_packet) },
+		.drivid = 1,
+	};
+	send(&ci, sizeof(ci));
+}
+
+void mouse_found(void){
+	pthread_mutex_lock(&lock);
+	has_mouse = true;
+	if(engine_cap.id != 0){
+		tell_console(CONSOLE_IDENT_POINTER);
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+static void engine_connected(cap_id cap){
+	pthread_mutex_lock(&lock);
+	engine_cap = cap;
+	tell_console(CONSOLE_IDENT_INPUT);
+	if(has_mouse){ // (or it's told once there's one)
+		tell_console(CONSOLE_IDENT_POINTER);
+	}
+	pthread_mutex_unlock(&lock);
 }
 
 static void handle_message(cap_id from, const union packet *p, size_t size){
-	if(from.id == devmgr_get_cap().id && size == sizeof(p->engine) && p->header.type == DEVMGR_DRIVER_ENGINE_CONNECT){
-		// tell it that we're a keyboard
-		engine_cap = p->engine.cap;
-		console_ident ci = {
-			.header = { CONSOLE_IDENT_INPUT, sizeof(ci) - sizeof(console_packet) },
-			.drivid = 1,
-		};
-		if(!ipc_reply(engine_cap, &ci, sizeof(ci), NULL, 0)){
-			printf("KeyBoard: couldn't talk to the console\n");
-		}
-	}else if(from.id == engine_cap.id && size == sizeof(p->ident) && p->header.type == CONSOLE_IDENT_INPUT){
-		engine_id = p->ident.conid;
+	const u32 type = p->header.type;
+	if(from.id == devmgr_get_cap().id && size == sizeof(p->engine) && type == DEVMGR_DRIVER_ENGINE_CONNECT){
+		engine_connected(p->engine.cap);
+	}else if(from.id == engine_cap.id && size == sizeof(p->ident) && type == CONSOLE_IDENT_INPUT){
+		keyboard_id = p->ident.conid;
 		printf("KeyBoard: the console's id for us is %u\n", (unsigned)p->ident.conid);
+	}else if(from.id == engine_cap.id && size == sizeof(p->ident) && type == CONSOLE_IDENT_POINTER){
+		mouse_id = p->ident.conid;
 	}else{
-		printf("KeyBoard: didnt understand 0x%x\n", (unsigned)p->header.type);
+		printf("KeyBoard: didnt understand 0x%x\n", (unsigned)type);
 	}
+}
+
+// Keys have a thread, as the main one waits for messages
+static void follow(void *unused){
+	(void)unused;
+	ps2_run();
+	printf("KeyBoard: can't wait for keys\n");
 }
 
 int main(void){
@@ -81,7 +119,7 @@ int main(void){
 	if(devmgr_dev_add_nonPnP(1) == 0){
 		printf("KeyBoard: FAILURE telling devmgr about it\n");
 	}
-	if(create_thread(send_keys, NULL, THREAD_STACK).id == 0){
+	if(create_thread(follow, NULL, THREAD_STACK).id == 0){
 		printf("KeyBoard: can't make a thread\n");
 	}
 	while(1){ // (loader and devmgr have caps for it, so it can't end)
